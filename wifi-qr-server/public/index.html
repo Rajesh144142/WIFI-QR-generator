@@ -1060,14 +1060,17 @@
 
         <div class="qr-result hidden" id="qrResult">
           <div class="qr-frame">
-            <img id="qrImage" alt="Wi-Fi QR code" />
+            <img id="qrImage" alt="Guest portal QR code" />
           </div>
           <div class="qr-ssid" id="qrSsidLabel"></div>
-          <div class="badge">
-            <i data-lucide="shield-check"></i>
-            Secure Network
+          <div class="badge" id="portalBadge">
+            <i data-lucide="smartphone"></i>
+            Guest portal
           </div>
-          <p class="qr-hint">Scan this QR code to connect automatically</p>
+          <p class="qr-hint">
+            Scan this QR code to open the guest portal and enter your details
+          </p>
+          <p class="qr-hint" id="portalUrlHint" style="font-size:0.8rem;word-break:break-all;"></p>
           <div class="qr-actions">
             <button type="button" class="btn-secondary" id="downloadQr">
               <i data-lucide="download"></i> Download
@@ -1079,9 +1082,23 @@
               <i data-lucide="refresh-cw"></i> Regenerate
             </button>
           </div>
-          <button type="button" class="btn-ghost demo-cta" id="startDemo">
-            <i data-lucide="smartphone"></i>
-            Demo Customer Journey
+
+          <div class="wifi-qr-secondary hidden" id="wifiQrSecondary" style="margin-top:18px;padding-top:18px;border-top:1px solid var(--line);">
+            <p class="qr-hint" style="margin-bottom:10px;">
+              Optional: Wi-Fi join QR (connects to the network only — does not open the portal)
+            </p>
+            <div class="qr-frame" style="width:140px;height:140px;padding:8px;">
+              <img id="wifiQrImage" alt="Wi-Fi join QR code" />
+            </div>
+            <button type="button" class="btn-ghost demo-cta" id="downloadWifiQr" style="margin-top:10px;">
+              <i data-lucide="download"></i>
+              Download Wi-Fi join QR
+            </button>
+          </div>
+
+          <button type="button" class="btn-ghost demo-cta" id="startDemo" style="margin-top:12px;">
+            <i data-lucide="play"></i>
+            Preview portal on this device
           </button>
         </div>
       </div>
@@ -1274,7 +1291,9 @@
     const RESTAURANT_NAME = "The Olive Grove";
     let securityType = "WPA";
     let currentQrDataUrl = "";
+    let currentWifiQrDataUrl = "";
     let currentSsid = "";
+    let currentPortalUrl = "";
     let currentCustomer = null;
     let currentVisit = null;
     let currentOffer = null;
@@ -1317,6 +1336,44 @@
       const panel = document.getElementById(id);
       if (panel) panel.classList.add("active");
       lucide.createIcons();
+    }
+
+    function openGuestPortal(options = {}) {
+      const { animated = true } = options;
+      const finish = () => {
+        document.getElementById("connectSim").classList.remove("active");
+        document.getElementById("adminView").style.display = "none";
+        document.getElementById("portalView").classList.add("active");
+        document.getElementById("restaurantName").textContent = RESTAURANT_NAME;
+        setProgress("connect");
+        showPanel("panelPhone");
+        lucide.createIcons();
+      };
+
+      if (!animated) {
+        finish();
+        return;
+      }
+
+      const sim = document.getElementById("connectSim");
+      const title = document.getElementById("simTitle");
+      const text = document.getElementById("simText");
+      sim.classList.add("active");
+      title.textContent = "Opening guest portal…";
+      text.textContent = "Please enter your details to get online";
+
+      setTimeout(() => {
+        title.textContent = "Almost there…";
+        text.textContent = "Loading complimentary guest Wi-Fi";
+      }, 900);
+
+      setTimeout(finish, 1800);
+    }
+
+    // Auto-open portal when guest scans the portal QR (?portal=1)
+    const portalParams = new URLSearchParams(window.location.search);
+    if (portalParams.get("portal") === "1") {
+      openGuestPortal({ animated: false });
     }
 
     // Security segmented control
@@ -1385,21 +1442,28 @@
         const data = await response.json();
         if (!data.success) throw new Error(data.message || "Failed to generate QR code");
 
-        currentQrDataUrl = data.qrCode;
+        currentQrDataUrl = data.portalQrCode || data.qrCode;
+        currentWifiQrDataUrl = data.wifiQrCode || "";
+        currentPortalUrl = data.portalUrl || (window.location.origin + "/?portal=1");
         currentSsid = ssid;
-        document.getElementById("qrImage").src = data.qrCode;
+
+        document.getElementById("qrImage").src = currentQrDataUrl;
         document.getElementById("qrSsidLabel").textContent = ssid;
+        document.getElementById("portalUrlHint").textContent = currentPortalUrl;
+
+        const wifiSecondary = document.getElementById("wifiQrSecondary");
+        if (currentWifiQrDataUrl) {
+          document.getElementById("wifiQrImage").src = currentWifiQrDataUrl;
+          wifiSecondary.classList.remove("hidden");
+        } else {
+          wifiSecondary.classList.add("hidden");
+        }
+
         const result = document.getElementById("qrResult");
         result.classList.remove("hidden");
         result.classList.add("fade-in");
-        const badge = result.querySelector(".badge");
-        if (securityType === "nopass") {
-          badge.innerHTML = '<i data-lucide="wifi"></i> Open Network';
-        } else {
-          badge.innerHTML = '<i data-lucide="shield-check"></i> Secure Network';
-        }
         lucide.createIcons();
-        toast("QR code ready", "success");
+        toast("Guest portal QR ready — scan it on your phone", "success");
       } catch (err) {
         toast(err.message || "Something went wrong", "error");
       } finally {
@@ -1412,19 +1476,29 @@
       if (!currentQrDataUrl) return;
       const a = document.createElement("a");
       a.href = currentQrDataUrl;
-      a.download = (currentSsid || "wifi") + "-qr.png";
+      a.download = (currentSsid || "loylink") + "-portal-qr.png";
       a.click();
-      toast("QR downloaded", "success");
+      toast("Portal QR downloaded", "success");
+    });
+
+    document.getElementById("downloadWifiQr").addEventListener("click", () => {
+      if (!currentWifiQrDataUrl) return;
+      const a = document.createElement("a");
+      a.href = currentWifiQrDataUrl;
+      a.download = (currentSsid || "wifi") + "-join-qr.png";
+      a.click();
+      toast("Wi-Fi join QR downloaded", "success");
     });
 
     document.getElementById("printQr").addEventListener("click", () => {
       if (!currentQrDataUrl) return;
       const win = window.open("", "_blank");
       win.document.write(
-        "<html><head><title>Print Wi-Fi QR</title></head><body style='text-align:center;font-family:sans-serif;padding:40px;'>" +
-        "<h2>" + currentSsid + "</h2>" +
+        "<html><head><title>Print Guest Portal QR</title></head><body style='text-align:center;font-family:sans-serif;padding:40px;'>" +
+        "<h2>" + currentSsid + " — Guest Portal</h2>" +
         "<img src='" + currentQrDataUrl + "' width='280' height='280' />" +
-        "<p>Scan to connect to guest Wi-Fi</p>" +
+        "<p>Scan to open the guest Wi-Fi portal and enter your details</p>" +
+        "<p style='color:#666;font-size:12px;'>" + currentPortalUrl + "</p>" +
         "<script>window.onload=function(){window.print();}<\/script></body></html>"
       );
       win.document.close();
@@ -1434,30 +1508,8 @@
       document.getElementById("wifiForm").requestSubmit();
     });
 
-    // Demo journey
     document.getElementById("startDemo").addEventListener("click", () => {
-      const sim = document.getElementById("connectSim");
-      const title = document.getElementById("simTitle");
-      const text = document.getElementById("simText");
-      sim.classList.add("active");
-      title.textContent = "Connecting to guest Wi-Fi…";
-      text.textContent = "Joining " + (currentSsid || "restaurant") + " network";
-
-      setTimeout(() => {
-        title.textContent = "Almost there…";
-        text.textContent = "Opening the restaurant captive portal";
-      }, 1100);
-
-      setTimeout(() => {
-        sim.classList.remove("active");
-        document.getElementById("adminView").style.display = "none";
-        const portal = document.getElementById("portalView");
-        portal.classList.add("active");
-        document.getElementById("restaurantName").textContent = RESTAURANT_NAME;
-        setProgress("connect");
-        showPanel("panelPhone");
-        lucide.createIcons();
-      }, 2200);
+      openGuestPortal({ animated: true });
     });
 
     function formatExpiry(iso) {

@@ -41,12 +41,24 @@ app.post("/api/generate-wifi-qr", async (req, res) => {
       `S:${escapeWifiValue(ssid)};` +
       `P:${escapeWifiValue(password || "")};;`;
 
-    const qrCode = await QRCode.toDataURL(wifiData);
+    const host = req.get("x-forwarded-host") || req.get("host");
+    const proto = req.get("x-forwarded-proto") || req.protocol;
+    const portalUrl = `${proto}://${host}/?portal=1`;
+
+    const [wifiQrCode, portalQrCode] = await Promise.all([
+      QRCode.toDataURL(wifiData),
+      QRCode.toDataURL(portalUrl),
+    ]);
 
     res.json({
       success: true,
       wifiData,
-      qrCode,
+      portalUrl,
+      // Primary QR guests should scan — opens the captive portal
+      qrCode: portalQrCode,
+      portalQrCode,
+      // Secondary QR — joins the Wi-Fi network only (no portal redirect)
+      wifiQrCode,
     });
   } catch (error) {
     console.error("QR generation error:", error);
