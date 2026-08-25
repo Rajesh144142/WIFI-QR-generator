@@ -2,22 +2,11 @@ const express = require("express");
 const QRCode = require("qrcode");
 const cors = require("cors");
 const path = require("path");
+const { db, mapVisit } = require("./db");
 
 const app = express();
 
 const PORT = process.env.PORT || 3000;
-
-// Demo database
-const customers = [
-  {
-    id: 1,
-    phoneNumber: "+963912345678",
-    name: "Rajesh",
-    loyaltyPoints: 120,
-    createdAt: new Date().toISOString(),
-  },
-];
-const visits = [];
 
 app.use(cors());
 app.use(express.json());
@@ -83,22 +72,28 @@ app.post("/api/identify-customer", (req, res) => {
     });
   }
 
-  let customer = customers.find(
-    (item) => item.phoneNumber === phoneNumber
-  );
+  let customer = db
+    .prepare("SELECT * FROM customers WHERE phoneNumber = ?")
+    .get(phoneNumber);
 
   let isNewCustomer = false;
 
   if (!customer) {
+    const createdAt = new Date().toISOString();
+    const result = db
+      .prepare(
+        `INSERT INTO customers (phoneNumber, name, loyaltyPoints, createdAt)
+         VALUES (?, ?, ?, ?)`
+      )
+      .run(phoneNumber, "Guest", 0, createdAt);
+
     customer = {
-      id: customers.length + 1,
+      id: Number(result.lastInsertRowid),
       phoneNumber,
       name: "Guest",
       loyaltyPoints: 0,
-      createdAt: new Date().toISOString(),
+      createdAt,
     };
-
-    customers.push(customer);
 
     isNewCustomer = true;
   }
@@ -127,15 +122,29 @@ app.post("/api/create-visit", (req, res) => {
     });
   }
 
-  const visit = {
-    id: visits.length + 1,
-    customerId,
-    restaurantId,
-    createdAt: new Date().toISOString(),
-    internetStatus: "BLOCKED",
-  };
+  const customer = db
+    .prepare("SELECT id FROM customers WHERE id = ?")
+    .get(Number(customerId));
 
-  visits.push(visit);
+  if (!customer) {
+    return res.status(404).json({
+      success: false,
+      message: "Customer not found",
+    });
+  }
+
+  const createdAt = new Date().toISOString();
+  const result = db
+    .prepare(
+      `INSERT INTO visits (
+         customerId, restaurantId, internetStatus, termsAccepted, createdAt
+       ) VALUES (?, ?, 'BLOCKED', 0, ?)`
+    )
+    .run(Number(customerId), Number(restaurantId), createdAt);
+
+  const visit = mapVisit(
+    db.prepare("SELECT * FROM visits WHERE id = ?").get(result.lastInsertRowid)
+  );
 
   res.json({
     success: true,
@@ -174,9 +183,9 @@ app.get("/api/offers", (req, res) => {
 app.post("/api/accept-terms", (req, res) => {
   const { visitId } = req.body;
 
-  const visit = visits.find(
-    (item) => item.id === Number(visitId)
-  );
+  const visit = db
+    .prepare("SELECT * FROM visits WHERE id = ?")
+    .get(Number(visitId));
 
   if (!visit) {
     return res.status(404).json({
@@ -185,8 +194,13 @@ app.post("/api/accept-terms", (req, res) => {
     });
   }
 
-  visit.termsAccepted = true;
-  visit.termsAcceptedAt = new Date().toISOString();
+  const termsAcceptedAt = new Date().toISOString();
+
+  db.prepare(
+    `UPDATE visits
+     SET termsAccepted = 1, termsAcceptedAt = ?
+     WHERE id = ?`
+  ).run(termsAcceptedAt, Number(visitId));
 
   res.json({
     success: true,
@@ -196,15 +210,14 @@ app.post("/api/accept-terms", (req, res) => {
 
 // --------------------------------------------------
 // STEP 6: AUTHORISE INTERNET
-// SIMULATED FOR NOW
 // --------------------------------------------------
 
 app.post("/api/authorise-internet", (req, res) => {
   const { visitId } = req.body;
 
-  const visit = visits.find(
-    (item) => item.id === Number(visitId)
-  );
+  const visit = db
+    .prepare("SELECT * FROM visits WHERE id = ?")
+    .get(Number(visitId));
 
   if (!visit) {
     return res.status(404).json({
@@ -220,21 +233,36 @@ app.post("/api/authorise-internet", (req, res) => {
     });
   }
 
-  visit.internetStatus = "GRANTED";
-  visit.internetGrantedAt = new Date().toISOString();
+  const internetGrantedAt = new Date().toISOString();
+
+  db.prepare(
+    `UPDATE visits
+     SET internetStatus = 'GRANTED', internetGrantedAt = ?
+     WHERE id = ?`
+  ).run(internetGrantedAt, Number(visitId));
+
+  const updated = mapVisit(
+    db.prepare("SELECT * FROM visits WHERE id = ?").get(Number(visitId))
+  );
 
   res.json({
     success: true,
     message: "Internet access granted",
-    visit,
+    visit: updated,
   });
 });
 
 // --------------------------------------------------
-// DEMO API: VIEW DATA
+// VIEW DATA
 // --------------------------------------------------
 
 app.get("/api/demo-data", (req, res) => {
+  const customers = db.prepare("SELECT * FROM customers ORDER BY id").all();
+  const visits = db
+    .prepare("SELECT * FROM visits ORDER BY id")
+    .all()
+    .map(mapVisit);
+
   res.json({
     customers,
     visits,

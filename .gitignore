@@ -32,3 +32,9 @@ Desktop.ini
 
 # Optional npm
 .npm
+
+# SQLite database
+*.db
+*.db-shm
+*.db-wal
+wifi-qr-server/data/*.db*
